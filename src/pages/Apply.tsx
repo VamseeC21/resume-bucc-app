@@ -47,22 +47,15 @@ export default function Apply() {
   const loadDefaultPeriod = async () => {
     setIsLoadingPeriod(true);
     try {
-      // Get the most recent game (default application period).
-      // TODO(Phase 1, cycle model): this should call the `get_default_application_game`
-      // RPC (already live in prod) instead of guessing by created_at, and should
-      // respect a cycle's open/closed status.
-      const { data, error } = await supabase
-        .from('games')
-        .select('id, name')
-        .order('created_at', { ascending: false })
-        .limit(1);
+      const { data, error } = await supabase.rpc('get_default_application_game');
 
       if (error) throw error;
 
-      if (data && data.length > 0) {
-        setPeriodName(data[0].name);
+      const result = data as { id?: string; name?: string; error?: string } | null;
+      if (result?.name) {
+        setPeriodName(result.name);
       } else {
-        toast.error('No application period is currently available. Please contact the administrator.');
+        toast.error(result?.error || 'No application period is currently available. Please contact the administrator.');
         setPeriodName(null);
       }
     } catch (err: unknown) {
