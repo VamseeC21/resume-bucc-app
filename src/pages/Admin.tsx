@@ -282,12 +282,20 @@ export default function Admin() {
     try {
       const { data, error } = await supabase
         .from('games')
-        .select('*')
+        .select('id, name, created_by, created_at')
         .eq('created_by', user.id)
         .order('created_at', { ascending: false });
 
       if (error) throw error;
-      setGames(data || []);
+
+      const gamesWithTokens = await Promise.all((data || []).map(async (game) => {
+        const { data: accessToken, error: tokenError } = await supabase.rpc('get_game_access_token', {
+          p_game_id: game.id,
+        });
+        if (tokenError) throw tokenError;
+        return { ...game, access_token: accessToken as string };
+      }));
+      setGames(gamesWithTokens);
       
       // Auto-select first game if none selected and no saved game
       if (data && data.length > 0) {

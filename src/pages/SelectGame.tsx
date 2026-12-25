@@ -12,7 +12,7 @@ import { toast } from 'sonner';
 interface Game {
   id: string;
   name: string;
-  access_token: string;
+  access_token?: string;
   created_by: string;
   created_at: string;
 }
@@ -42,13 +42,23 @@ export default function SelectGame() {
     
     setIsLoadingGames(true);
     try {
+      const gameColumns = 'id, name, created_by, created_at';
+
       // Get games user created
       const { data: createdGames, error: createdError } = await supabase
         .from('games')
-        .select('*')
+        .select(gameColumns)
         .eq('created_by', user.id);
 
       if (createdError) throw createdError;
+
+      // Get games user has joined
+      const { data: memberships, error: memberError } = await supabase
+        .from('game_members')
+        .select('game_id')
+        .eq('user_id', user.id);
+
+      if (memberError) throw memberError;
 
       // Get games user has participated in (has comparisons)
       const { data: comparisons, error: compError } = await supabase
@@ -59,24 +69,38 @@ export default function SelectGame() {
 
       if (compError) throw compError;
 
-      const participatedGameIds = [...new Set((comparisons || []).map(c => c.game_id))];
+      const relatedGameIds = [...new Set([
+        ...(memberships || []).map(m => m.game_id),
+        ...(comparisons || []).map(c => c.game_id),
+      ])];
       
-      let participatedGames: Game[] = [];
-      if (participatedGameIds.length > 0) {
+      let relatedGames: Game[] = [];
+      if (relatedGameIds.length > 0) {
         const { data, error } = await supabase
           .from('games')
-          .select('*')
-          .in('id', participatedGameIds);
+          .select(gameColumns)
+          .in('id', relatedGameIds);
 
         if (error) throw error;
-        participatedGames = data || [];
+        relatedGames = data || [];
       }
 
       // Combine and deduplicate
-      const allGames = [...(createdGames || []), ...participatedGames];
+      const allGames = [...(createdGames || []), ...relatedGames];
       const uniqueGames = Array.from(
         new Map(allGames.map(g => [g.id, g])).values()
       );
+
+      const createdIds = new Set((createdGames || []).map(g => g.id));
+      for (const game of uniqueGames) {
+        if (!createdIds.has(game.id) && !isAdmin) continue;
+        const { data: accessToken, error: tokenError } = await supabase.rpc('get_game_access_token', {
+          p_game_id: game.id,
+        });
+        if (!tokenError && accessToken) {
+          game.access_token = accessToken as string;
+        }
+      }
 
       uniqueGames.sort((a, b) => 
         new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
@@ -272,7 +296,8 @@ export default function SelectGame() {
                     <div>
                       <h3 className="font-semibold">{game.name}</h3>
                       <p className="text-sm text-muted-foreground">
-                        Token: {game.access_token} • Created {new Date(game.created_at).toLocaleDateString()}
+                        {game.access_token ? `Token: ${game.access_token} • ` : ''}
+                        Created {new Date(game.created_at).toLocaleDateString()}
                       </p>
                     </div>
                     <Button variant="ghost" size="sm">

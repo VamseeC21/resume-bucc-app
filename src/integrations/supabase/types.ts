@@ -565,6 +565,12 @@ export type Database = {
       }
       get_combined_rankings: { Args: { p_game_id: string }; Returns: Json }
       get_default_application_game: { Args: never; Returns: Json }
+      get_game_access_token: {
+        Args: { p_game_id: string }
+        Returns: string
+      }
+      can_access_game: { Args: { p_game_id: string }; Returns: boolean }
+      current_user_id: { Args: never; Returns: string }
       get_next_pair: {
         Args: { p_game_id: string; p_user_id: string }
         Returns: Json
