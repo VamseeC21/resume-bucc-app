@@ -448,6 +448,79 @@ def main() -> None:
         fail(f"admin could not list cycles: {st} {admin_games}")
     ok("admin can list cycles without selecting access_token from the table")
 
+    profile_policy = psql(
+        """
+        SELECT coalesce(pg_get_expr(polqual, polrelid), '') || ' ' || coalesce(pg_get_expr(polwithcheck, polrelid), '')
+        FROM pg_policy
+        WHERE polname = 'Users can update own profile';
+        """
+    )
+    if "current_user_id" not in profile_policy or "auth.uid()" in profile_policy:
+        fail(f"profile update policy does not go through current_user_id(): {profile_policy}")
+    ok("profile update policy reads the caller through current_user_id()")
+
+    expect_denied(
+        "authenticated",
+        OUTSIDER_ID,
+        f"UPDATE public.profiles SET role = 'admin' WHERE id = '{OUTSIDER_ID}';",
+        "signed-in user cannot raise their own role",
+    )
+    role_after = psql(
+        f"SELECT role FROM public.profiles WHERE id = '{OUTSIDER_ID}';"
+    )
+    if role_after != "grader":
+        fail(f"outsider role changed to {role_after}")
+    ok("signed-in user role stays grader after a self-promotion attempt")
+
+    expect_ok(
+        "authenticated",
+        OUTSIDER_ID,
+        f"UPDATE public.profiles SET first_name = 'Pat', last_name = 'Outsider' WHERE id = '{OUTSIDER_ID}';",
+        "signed-in user can still update their own name",
+    )
+    before_name = psql(f"SELECT first_name FROM public.profiles WHERE id = '{MEMBER_ID}';")
+    succeeded, other_update = psql_as(
+        "authenticated",
+        OUTSIDER_ID,
+        f"UPDATE public.profiles SET first_name = 'Nope' WHERE id = '{MEMBER_ID}';",
+    )
+    after_name = psql(f"SELECT first_name FROM public.profiles WHERE id = '{MEMBER_ID}';")
+    if not succeeded or "UPDATE 0" not in other_update or after_name != before_name:
+        fail(f"signed-in user changed another user's profile: {other_update} {after_name}")
+    ok("signed-in user cannot update another user's profile")
+    psql(f"DELETE FROM public.profiles WHERE id = '{OUTSIDER_ID}';")
+    expect_denied(
+        "authenticated",
+        OUTSIDER_ID,
+        f"INSERT INTO public.profiles (id, role, first_name, last_name) VALUES ('{OUTSIDER_ID}', 'admin', 'Pat', 'Outsider');",
+        "signed-in user cannot insert their own profile as admin",
+    )
+    expect_ok(
+        "authenticated",
+        OUTSIDER_ID,
+        f"INSERT INTO public.profiles (id, role, first_name, last_name) VALUES ('{OUTSIDER_ID}', 'grader', 'Pat', 'Outsider');",
+        "signed-in user can insert their own profile as grader",
+    )
+    psql(
+        f"""
+        INSERT INTO public.profiles (id, role, first_name, last_name)
+        VALUES ('{OUTSIDER_ID}', 'grader', 'Pat', 'Outsider')
+        ON CONFLICT (id) DO UPDATE SET role = 'grader';
+        """
+    )
+
+    st, role_patch = rest(
+        url,
+        anon,
+        "PATCH",
+        f"/rest/v1/profiles?id=eq.{OUTSIDER_ID}",
+        {"role": "admin"},
+        token=outsider_jwt,
+    )
+    if st in (200, 204):
+        fail(f"REST profile role update succeeded: {st} {role_patch}")
+    ok("REST cannot raise the caller's own role")
+
     # Apply flow: anonymous submit into the newest made-up cycle.
     st, submit = rest(
         url,

@@ -9,6 +9,8 @@
 -- 3. get_combined_rankings, get_application_details, and
 --    get_applications_for_grading were SECURITY DEFINER with no caller check
 --    and were granted to anon.
+-- 4. A signed-in user could update their own profiles.role, including to
+--    admin, because "Users can update own profile" had no column restriction.
 --
 -- Every policy and function check this migration adds or rewrites reads the
 -- caller through public.current_user_id(). Today that is auth.uid(). A later
@@ -431,6 +433,32 @@ CREATE POLICY "Members creators and admins can read games"
   USING (public.can_access_game(id));
 
 DROP POLICY IF EXISTS "Users can add themselves as members" ON public.game_members;
+
+-- Production policy "Users can update own profile" lets a signed-in user
+-- update every column on their row, including role. The insert policy also
+-- lets a user create their own row as admin if the profile is missing.
+-- Keep name edits working for the current signup path, and stop users from
+-- choosing role, id, or created_at.
+DROP POLICY IF EXISTS "Users can update own profile" ON public.profiles;
+CREATE POLICY "Users can update own profile"
+  ON public.profiles
+  FOR UPDATE
+  TO authenticated
+  USING (id = public.current_user_id())
+  WITH CHECK (id = public.current_user_id());
+
+DROP POLICY IF EXISTS "Users can insert own profile" ON public.profiles;
+CREATE POLICY "Users can insert own profile"
+  ON public.profiles
+  FOR INSERT
+  TO authenticated
+  WITH CHECK (
+    id = public.current_user_id()
+    AND role = 'grader'::public.app_role
+  );
+
+REVOKE UPDATE ON TABLE public.profiles FROM anon, authenticated;
+GRANT UPDATE (first_name, last_name) ON TABLE public.profiles TO authenticated;
 
 REVOKE ALL ON TABLE public.games FROM anon;
 REVOKE SELECT ON TABLE public.games FROM authenticated;
