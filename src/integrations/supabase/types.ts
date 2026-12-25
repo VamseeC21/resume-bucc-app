@@ -607,6 +607,10 @@ export type Database = {
         Args: { p_game_id: string; p_round: string }
         Returns: undefined
       }
+      set_my_profile_name: {
+        Args: { p_first_name: string; p_last_name: string }
+        Returns: undefined
+      }
       set_round_candidate_color: {
         Args: { p_color: string; p_ids: string[] }
         Returns: undefined
