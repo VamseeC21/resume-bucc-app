@@ -201,6 +201,41 @@ def expect_ok(role: str, user_id: str | None, sql: str, label: str, must_contain
 
 def main() -> None:
     seed()
+    helper = psql(
+        "SELECT pg_get_functiondef('public.current_user_id()'::regprocedure);"
+    )
+    if "auth.uid()" not in helper:
+        fail("current_user_id() does not return auth.uid()")
+    leftover = psql(
+        """
+        SELECT count(*)
+        FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 'public'
+          AND p.proname IN (
+            'can_access_game',
+            'get_game_access_token',
+            'join_game_by_token',
+            'get_application_details',
+            'get_applications_for_grading',
+            'get_combined_rankings'
+          )
+          AND pg_get_functiondef(p.oid) LIKE '%auth.uid()%';
+        """
+    )
+    if leftover != "0":
+        fail("an access-fix function still calls auth.uid() directly")
+    policy = psql(
+        """
+        SELECT pg_get_expr(polqual, polrelid)
+        FROM pg_policy
+        WHERE polname = 'Members creators and admins can read games';
+        """
+    )
+    if "can_access_game" not in policy or "auth.uid()" in policy:
+        fail(f"games SELECT policy does not go through the access helper: {policy}")
+    ok("access-fix checks read the caller through current_user_id()")
+
     status = supabase_status()
     url = status["API_URL"].rstrip("/")
     anon = status["ANON_KEY"]
@@ -212,6 +247,13 @@ def main() -> None:
     ok("anon cannot read games or access tokens")
 
     outsider_jwt = login(url, anon, "access-outsider@example.test")
+    expect_ok(
+        "authenticated",
+        OUTSIDER_ID,
+        "SELECT public.current_user_id();",
+        "current_user_id() returns the signed-in user",
+        OUTSIDER_ID,
+    )
     st, outsider_games = rest(
         url, anon, "GET", "/rest/v1/games?select=id,name,access_token", token=outsider_jwt
     )

@@ -570,6 +570,7 @@ export type Database = {
         Returns: string
       }
       can_access_game: { Args: { p_game_id: string }; Returns: boolean }
+      current_user_id: { Args: never; Returns: string }
       get_next_pair: {
         Args: { p_game_id: string; p_user_id: string }
         Returns: Json

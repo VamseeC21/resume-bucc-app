@@ -9,6 +9,19 @@
 -- 3. get_combined_rankings, get_application_details, and
 --    get_applications_for_grading were SECURITY DEFINER with no caller check
 --    and were granted to anon.
+--
+-- Every policy and function check this migration adds or rewrites reads the
+-- caller through public.current_user_id(). Today that is auth.uid(). A later
+-- auth-provider switch only has to change this one function.
+
+CREATE OR REPLACE FUNCTION public.current_user_id()
+RETURNS uuid
+LANGUAGE sql
+STABLE
+SET search_path TO 'public'
+AS $$
+  SELECT auth.uid();
+$$;
 
 CREATE OR REPLACE FUNCTION public.can_access_game(p_game_id uuid)
 RETURNS boolean
@@ -17,21 +30,21 @@ STABLE
 SECURITY DEFINER
 SET search_path TO 'public'
 AS $$
-  SELECT auth.uid() IS NOT NULL
+  SELECT public.current_user_id() IS NOT NULL
     AND p_game_id IS NOT NULL
     AND (
-      public.has_role(auth.uid(), 'admin')
+      public.has_role(public.current_user_id(), 'admin')
       OR EXISTS (
         SELECT 1 FROM public.games g
-        WHERE g.id = p_game_id AND g.created_by = auth.uid()
+        WHERE g.id = p_game_id AND g.created_by = public.current_user_id()
       )
       OR EXISTS (
         SELECT 1 FROM public.game_members m
-        WHERE m.game_id = p_game_id AND m.user_id = auth.uid()
+        WHERE m.game_id = p_game_id AND m.user_id = public.current_user_id()
       )
       OR EXISTS (
         SELECT 1 FROM public.comparisons c
-        WHERE c.game_id = p_game_id AND c.user_id = auth.uid()
+        WHERE c.game_id = p_game_id AND c.user_id = public.current_user_id()
       )
     );
 $$;
@@ -46,7 +59,7 @@ AS $$
 DECLARE
   v_token text;
 BEGIN
-  IF auth.uid() IS NULL THEN
+  IF public.current_user_id() IS NULL THEN
     RAISE EXCEPTION 'not authorized';
   END IF;
 
@@ -54,8 +67,8 @@ BEGIN
   FROM public.games g
   WHERE g.id = p_game_id
     AND (
-      g.created_by = auth.uid()
-      OR public.has_role(auth.uid(), 'admin')
+      g.created_by = public.current_user_id()
+      OR public.has_role(public.current_user_id(), 'admin')
     );
 
   IF v_token IS NULL THEN
@@ -102,7 +115,7 @@ AS $$
 DECLARE
   v_game RECORD;
 BEGIN
-  IF auth.uid() IS NULL OR p_user_id IS DISTINCT FROM auth.uid() THEN
+  IF public.current_user_id() IS NULL OR p_user_id IS DISTINCT FROM public.current_user_id() THEN
     RETURN json_build_object('error', 'Not authenticated');
   END IF;
 
@@ -116,7 +129,7 @@ BEGIN
   END IF;
 
   INSERT INTO game_members (game_id, user_id)
-  VALUES (v_game.id, auth.uid())
+  VALUES (v_game.id, public.current_user_id())
   ON CONFLICT (game_id, user_id) DO NOTHING;
 
   RETURN json_build_object(
@@ -198,8 +211,8 @@ BEGIN
     RAISE EXCEPTION 'not authorized for this cycle';
   END IF;
 
-  IF p_grader_id IS DISTINCT FROM auth.uid()
-     AND NOT public.has_role(auth.uid(), 'admin') THEN
+  IF p_grader_id IS DISTINCT FROM public.current_user_id()
+     AND NOT public.has_role(public.current_user_id(), 'admin') THEN
     RAISE EXCEPTION 'not authorized for this cycle';
   END IF;
 
@@ -423,6 +436,9 @@ REVOKE ALL ON TABLE public.games FROM anon;
 REVOKE SELECT ON TABLE public.games FROM authenticated;
 GRANT SELECT (id, name, created_by, created_at, updated_at)
   ON TABLE public.games TO authenticated;
+
+REVOKE ALL ON FUNCTION public.current_user_id() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.current_user_id() TO anon, authenticated, service_role;
 
 REVOKE ALL ON FUNCTION public.can_access_game(uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.can_access_game(uuid) TO authenticated, service_role;
